@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const Fastify = require('fastify');
 
-const { HlsSessionManager } = require('./lib/hlsManager');
+const { HlsSessionManager, QUALITY_PROFILES, SEGMENT_SECONDS } = require('./lib/hlsManager');
 const {
   browseDirectory,
   checkFfmpegAvailable,
@@ -327,7 +327,7 @@ function buildApp() {
     });
   });
 
-  // Industry-Standard Adaptive HLS Playlist & Segment Delivery
+  // Full-Duration VOD HLS Playlist & On-Demand Segment Delivery
   app.get('/hls/:itemId/playlist.m3u8', async (req, reply) => {
     if (!isAuthorizedWatch(req)) return reply.code(401).send('PIN required');
     if (!store.state.live) return reply.code(503).send('Stream is paused by the laptop host');
@@ -336,32 +336,46 @@ function buildApp() {
     const item = store.state.items.find((i) => i.id === req.params.itemId && i.enabled);
     if (!item) return reply.code(404).send('Media item not found');
 
+    const quality = QUALITY_PROFILES[req.query?.quality] ? req.query.quality : '720p';
+    const audioIndex = Math.max(0, Number.parseInt(req.query?.audio || '0', 10) || 0);
+    const startSec = Math.max(0, Number.parseFloat(req.query?.start || '0') || 0);
+    const startSeg = Math.floor(startSec / SEGMENT_SECONDS);
+
+    const manifest = hlsManager.buildVodManifest(item, quality, audioIndex);
+    if (!manifest) {
+      return reply.code(422).send({ error: 'Media duration unavailable for VOD HLS' });
+    }
+
+    // Pre-warm transcode worker at the starting/resume segment in background
+    hlsManager.warmStart(item, quality, audioIndex, startSeg, store.videoEncoder).catch(() => {});
+
+    reply.header('Cache-Control', 'no-store');
+    return reply.type('application/vnd.apple.mpegurl; charset=utf-8').send(manifest);
+  });
+
+  app.get('/hls/v/:itemId/:quality/:audioIndex/:segName', async (req, reply) => {
+    if (!isAuthorizedWatch(req)) return reply.code(401).send('PIN required');
+    if (!store.state.live) return reply.code(503).send('Paused');
+    if (!store.hasFfmpeg) return reply.code(501).send('FFmpeg unavailable');
+
+    const item = store.state.items.find((i) => i.id === req.params.itemId && i.enabled);
+    if (!item) return reply.code(404).send('Media item not found');
+
+    const segMatch = /^seg_(\d+)\.ts$/.exec(req.params.segName || '');
+    if (!segMatch) return reply.code(400).send('Invalid segment name');
+
+    const segIndex = Number.parseInt(segMatch[1], 10);
+    const quality = QUALITY_PROFILES[req.params.quality] ? req.params.quality : '720p';
+    const audioIndex = Math.max(0, Number.parseInt(req.params.audioIndex || '0', 10) || 0);
+
     try {
-      const session = await hlsManager.ensureSession(
-        item,
-        {
-          quality: req.query?.quality || '720p',
-          audioIndex: req.query?.audio || '0',
-          startSec: req.query?.start || '0',
-        },
-        store.videoEncoder
-      );
-      const playlistText = await hlsManager.readPlaylistForSession(session);
-      reply.header('Cache-Control', 'no-store');
-      return reply.type('application/vnd.apple.mpegurl; charset=utf-8').send(playlistText);
+      const seg = await hlsManager.getVodSegment(item, quality, audioIndex, segIndex, store.videoEncoder);
+      reply.header('Content-Length', seg.size);
+      reply.header('Cache-Control', 'private, max-age=300');
+      return reply.type('video/mp2t').send(seg.stream);
     } catch (err) {
       return reply.code(500).send({ error: err.message });
     }
-  });
-
-  app.get('/hls/seg/:sessionId/:segName', async (req, reply) => {
-    if (!isAuthorizedWatch(req)) return reply.code(401).send('PIN required');
-    if (!store.state.live) return reply.code(503).send('Paused');
-    const seg = hlsManager.getSegmentStream(req.params.sessionId, req.params.segName);
-    if (!seg) return reply.code(404).send('Segment not found');
-    reply.header('Content-Length', seg.size);
-    reply.header('Cache-Control', 'private, max-age=300');
-    return reply.type('video/mp2t').send(seg.stream);
   });
 
   // Direct Range 206 Streaming (and fMP4 compat fallback)

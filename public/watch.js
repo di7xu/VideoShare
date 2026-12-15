@@ -22,8 +22,11 @@
     timeCur: document.getElementById('time-cur'),
     timeDur: document.getElementById('time-dur'),
     prevBtn: document.getElementById('prev-btn'),
+    back30Btn: document.getElementById('back30-btn'),
     back10Btn: document.getElementById('back10-btn'),
     fwd10Btn: document.getElementById('fwd10-btn'),
+    fwd30Btn: document.getElementById('fwd30-btn'),
+    fwd5mBtn: document.getElementById('fwd5m-btn'),
     speedBtn: document.getElementById('speed-btn'),
     nextBtn: document.getElementById('next-btn'),
     qualitySelect: document.getElementById('quality-select'),
@@ -41,7 +44,6 @@
   let activeId = null;
   let requestedPlayId = new URLSearchParams(window.location.search).get('play');
   let forceCompat = false;
-  let streamStartOffset = 0;
   let selectedQuality = '720p';
   let selectedAudioIndex = 0;
   let isDraggingSlider = false;
@@ -134,12 +136,6 @@
     return item?.kind === 'audio' ? els.audioEl : els.videoEl;
   }
 
-  function currentAbsoluteTime() {
-    const el = activeMediaEl();
-    if (!el) return 0;
-    return (forceCompat ? streamStartOffset : 0) + (el.currentTime || 0);
-  }
-
   function getFilteredItems() {
     const query = els.watchSearchInput.value.trim().toLowerCase();
     return libraryState.items.filter((item) => {
@@ -206,17 +202,25 @@
     return `/stream/${item.id}?${params.toString()}`;
   }
 
+  function effectiveDuration(item) {
+    const el = activeMediaEl();
+    if (el && Number.isFinite(el.duration) && el.duration > 0) return el.duration;
+    return item?.duration || 0;
+  }
+
   function syncSeekUi() {
     const item = activeItem();
-    if (!item || !forceCompat || !item.duration) {
+    const dur = effectiveDuration(item);
+    if (!item || !dur) {
       els.seekBarWrap.hidden = true;
       return;
     }
+    const el = activeMediaEl();
     els.seekBarWrap.hidden = false;
-    els.seekSlider.max = String(item.duration);
-    els.timeDur.textContent = formatClock(item.duration);
-    if (!isDraggingSlider) {
-      const cur = Math.min(item.duration, Math.floor(currentAbsoluteTime()));
+    els.seekSlider.max = String(Math.floor(dur));
+    els.timeDur.textContent = formatClock(dur);
+    if (!isDraggingSlider && el) {
+      const cur = Math.min(dur, Math.floor(el.currentTime || 0));
       els.seekSlider.value = String(cur);
       els.timeCur.textContent = formatClock(cur);
     }
@@ -247,9 +251,6 @@
     const boundedStart =
       item.duration && resumeAt > item.duration - 10 ? 0 : Math.max(0, Math.floor(resumeAt));
 
-    streamStartOffset = useCompat ? boundedStart : 0;
-    const streamUrl = buildStreamUrl(item, useCompat, streamStartOffset);
-
     els.compatBtn.hidden = !libraryState.hasFfmpeg;
     els.compatBtn.setAttribute('aria-pressed', String(useCompat));
     els.qualitySelect.hidden = !(useCompat && item.kind === 'video');
@@ -273,12 +274,13 @@
       els.videoShell.hidden = true;
       els.audioShell.hidden = false;
       els.audioTitle.textContent = item.name;
-      els.audioEl.src = streamUrl;
+      els.audioEl.src = buildStreamUrl(item, useCompat, boundedStart);
       els.audioEl.playbackRate = speeds[speedIndex];
       els.audioEl.onloadedmetadata = () => {
         if (!useCompat && boundedStart > 0 && boundedStart < (els.audioEl.duration || Infinity) - 5) {
           els.audioEl.currentTime = boundedStart;
         }
+        syncSeekUi();
       };
       els.audioEl.play().catch(() => {});
     } else {
@@ -297,33 +299,40 @@
         });
       }
 
-      if (useCompat && window.Hls && window.Hls.isSupported()) {
-        const hlsUrl = buildHlsUrl(item, streamStartOffset);
+      if (useCompat && item.duration && window.Hls && window.Hls.isSupported()) {
+        const hlsUrl = buildHlsUrl(item, boundedStart);
         hlsInstance = new window.Hls({
           maxBufferLength: 32,
           maxMaxBufferLength: 60,
           manifestLoadingTimeOut: 25000,
+          fragLoadingTimeOut: 30000,
           fragLoadingRetryDelay: 800,
           fragLoadingMaxRetry: 6,
-          startPosition: 0,
+          startPosition: boundedStart,
         });
         hlsInstance.loadSource(hlsUrl);
         hlsInstance.attachMedia(els.videoEl);
         hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => {
           els.videoEl.playbackRate = speeds[speedIndex];
           els.videoEl.play().catch(() => {});
+          syncSeekUi();
         });
-      } else if (useCompat && els.videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-        els.videoEl.src = buildHlsUrl(item, streamStartOffset);
+      } else if (useCompat && item.duration && els.videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+        els.videoEl.src = buildHlsUrl(item, boundedStart);
         els.videoEl.playbackRate = speeds[speedIndex];
+        els.videoEl.onloadedmetadata = () => {
+          if (boundedStart > 0) els.videoEl.currentTime = boundedStart;
+          syncSeekUi();
+        };
         els.videoEl.play().catch(() => {});
       } else {
-        els.videoEl.src = streamUrl;
+        els.videoEl.src = buildStreamUrl(item, useCompat, boundedStart);
         els.videoEl.playbackRate = speeds[speedIndex];
         els.videoEl.onloadedmetadata = () => {
           if (!useCompat && boundedStart > 0 && boundedStart < (els.videoEl.duration || Infinity) - 10) {
             els.videoEl.currentTime = boundedStart;
           }
+          syncSeekUi();
         };
         els.videoEl.play().catch(() => {});
       }
@@ -339,24 +348,10 @@
     const el = activeMediaEl();
     if (!item || !el) return;
 
-    const clamped = Math.max(0, item.duration ? Math.min(item.duration - 2, targetSec) : targetSec);
-    if (!forceCompat) {
-      el.currentTime = clamped;
-      return;
-    }
-
-    // Check if target is already inside buffered range of current stream
-    const rel = clamped - streamStartOffset;
-    if (rel >= 0 && el.seekable && el.seekable.length > 0) {
-      const endBuf = el.seekable.end(el.seekable.length - 1);
-      if (rel <= endBuf) {
-        el.currentTime = rel;
-        return;
-      }
-    }
-
-    // Jump instantaneously via backend -ss
-    playItem(item, true, clamped);
+    const dur = effectiveDuration(item);
+    const clamped = Math.max(0, dur ? Math.min(dur - 2, targetSec) : targetSec);
+    el.currentTime = clamped;
+    syncSeekUi();
   }
 
   function updateNavButtons() {
@@ -512,8 +507,11 @@
     await initWatch();
   });
 
-  els.back10Btn.addEventListener('click', () => seekToAbsolute(currentAbsoluteTime() - 10));
-  els.fwd10Btn.addEventListener('click', () => seekToAbsolute(currentAbsoluteTime() + 10));
+  els.back30Btn.addEventListener('click', () => seekToAbsolute((activeMediaEl()?.currentTime || 0) - 30));
+  els.back10Btn.addEventListener('click', () => seekToAbsolute((activeMediaEl()?.currentTime || 0) - 10));
+  els.fwd10Btn.addEventListener('click', () => seekToAbsolute((activeMediaEl()?.currentTime || 0) + 10));
+  els.fwd30Btn.addEventListener('click', () => seekToAbsolute((activeMediaEl()?.currentTime || 0) + 30));
+  els.fwd5mBtn.addEventListener('click', () => seekToAbsolute((activeMediaEl()?.currentTime || 0) + 300));
 
   els.seekSlider.addEventListener('input', () => {
     isDraggingSlider = true;
@@ -527,13 +525,15 @@
   els.qualitySelect.addEventListener('change', () => {
     selectedQuality = els.qualitySelect.value;
     const item = activeItem();
-    if (item) playItem(item, true, currentAbsoluteTime());
+    const pos = activeMediaEl()?.currentTime || 0;
+    if (item) playItem(item, true, pos);
   });
 
   els.audioSelect.addEventListener('change', () => {
     selectedAudioIndex = Number.parseInt(els.audioSelect.value, 10) || 0;
     const item = activeItem();
-    if (item) playItem(item, true, currentAbsoluteTime());
+    const pos = activeMediaEl()?.currentTime || 0;
+    if (item) playItem(item, true, pos);
   });
 
   els.speedBtn.addEventListener('click', () => {
@@ -558,13 +558,13 @@
 
   els.compatBtn.addEventListener('click', () => {
     const item = activeItem();
-    if (item) playItem(item, !forceCompat, currentAbsoluteTime());
+    const pos = activeMediaEl()?.currentTime || 0;
+    if (item) playItem(item, !forceCompat, pos);
   });
 
   for (const el of [els.videoEl, els.audioEl]) {
     el.addEventListener('timeupdate', () => {
-      const abs = currentAbsoluteTime();
-      savePlaybackPos(activeId, abs);
+      savePlaybackPos(activeId, el.currentTime);
       syncSeekUi();
     });
     el.addEventListener('ended', () => {
