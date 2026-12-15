@@ -1,0 +1,20 @@
+{
+  "name": "videoshare-file-live",
+  "version": "1.0.0",
+  "description": "Local Wi-Fi video & audio streaming server (Fastify + Adaptive HLS) with laptop Host Studio and zero-app phone browser player",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/di7xu/VideoShare.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "fastify": "^5.12.9",
+    "hls.js": "^1.7.5"
+  }
+}

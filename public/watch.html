@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>File Live — Player</title>
+  <link rel="stylesheet" href="/common.css">
+  <link rel="stylesheet" href="/watch.css">
+</head>
+<body>
+  <header class="watch-header">
+    <div class="watch-header-inner">
+      <div class="brand-compact">
+        <span class="signal-dot" id="watch-dot" data-live="true" aria-hidden="true"></span>
+        <h1>File Live</h1>
+      </div>
+      <span id="watch-status-text" class="status-meta tabular">Connecting</span>
+    </div>
+  </header>
+
+  <main class="watch-main">
+    <!-- PIN Unlock Screen -->
+    <section id="pin-gate" class="gate-card" aria-labelledby="pin-title" hidden>
+      <h2 id="pin-title">Enter 4-Digit Stream PIN</h2>
+      <p class="muted">The laptop host protected this stream with a PIN.</p>
+      <form id="pin-form" class="pin-form">
+        <input
+          type="password"
+          id="pin-code-input"
+          class="pin-field mono tabular"
+          maxlength="4"
+          inputmode="numeric"
+          pattern="\d{4}"
+          placeholder="••••"
+          autocomplete="one-time-code"
+          aria-label="4-digit stream PIN"
+          required
+        >
+        <button type="submit" class="btn-solid">Unlock</button>
+      </form>
+      <p id="pin-error" class="error-text" role="alert" hidden></p>
+    </section>
+
+    <!-- Stream Paused Banner -->
+    <section id="paused-banner" class="notice-card" hidden>
+      <h2>Stream paused by laptop host</h2>
+      <p class="muted">Waiting for the host to press Go Live. This page updates automatically.</p>
+    </section>
+
+    <!-- Active Player Stage -->
+    <section id="player-stage" class="player-stage" aria-label="Media player" hidden>
+      <div id="video-shell" class="video-shell" hidden>
+        <video id="video-el" class="video-el" controls playsinline preload="auto"></video>
+      </div>
+
+      <div id="audio-shell" class="audio-shell" hidden>
+        <div class="audio-disc" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/>
+            <circle cx="6" cy="18" r="3"/>
+            <circle cx="18" cy="16" r="3"/>
+          </svg>
+        </div>
+        <div class="audio-info">
+          <p class="audio-kicker">Now Playing Audio</p>
+          <p id="audio-title" class="audio-title"></p>
+        </div>
+        <audio id="audio-el" class="audio-el" controls preload="metadata"></audio>
+      </div>
+
+      <div class="now-playing-bar">
+        <div class="now-playing-meta">
+          <h2 id="now-title" class="now-title"></h2>
+          <p id="now-sub" class="muted tabular"></p>
+        </div>
+
+        <div id="seek-bar-wrap" class="seek-bar-wrap" hidden>
+          <span id="time-cur" class="time-label mono tabular">00:00</span>
+          <input type="range" id="seek-slider" class="seek-slider" min="0" max="100" value="0" aria-label="Seek video position">
+          <span id="time-dur" class="time-label mono tabular">00:00</span>
+        </div>
+
+        <div class="player-controls-strip">
+          <button type="button" id="prev-btn" class="ctrl-btn">Prev</button>
+          <button type="button" id="back10-btn" class="ctrl-btn tabular">-10s</button>
+          <button type="button" id="fwd10-btn" class="ctrl-btn tabular">+10s</button>
+          <button type="button" id="speed-btn" class="ctrl-btn tabular">1.0x</button>
+          <button type="button" id="next-btn" class="ctrl-btn">Next</button>
+          <select id="quality-select" class="ctrl-select" aria-label="Streaming quality" hidden>
+            <option value="720p">720p Smooth</option>
+            <option value="1080p">1080p HD</option>
+            <option value="480p">480p Saver</option>
+          </select>
+          <select id="audio-select" class="ctrl-select" aria-label="Audio track" hidden></select>
+          <button type="button" id="compat-btn" class="ctrl-btn" hidden>Compat Mode</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Filter + Playlist -->
+    <section id="library-section" class="library-section" aria-label="Available media files">
+      <div class="library-controls">
+        <div class="filter-pills" role="group" aria-label="Filter by media type">
+          <button type="button" class="filter-pill" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="filter-pill" data-filter="video" aria-pressed="false">Video</button>
+          <button type="button" class="filter-pill" data-filter="audio" aria-pressed="false">Audio</button>
+        </div>
+        <search class="watch-search">
+          <input type="search" id="watch-search-input" class="search-input" placeholder="Search files" aria-label="Search shared files">
+        </search>
+      </div>
+
+      <div id="library-empty" class="notice-card" hidden>
+        <h2>Waiting for files from laptop</h2>
+        <p class="muted">Select movies or audio in the laptop Host Studio to see them appear here automatically.</p>
+      </div>
+
+      <ul id="watch-list" class="watch-list"></ul>
+    </section>
+  </main>
+
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/watch.js"></script>
+</body>
+</html>
