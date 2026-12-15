@@ -86,6 +86,18 @@ function buildApp() {
     bodyLimit: 1024 * 1024,
   });
 
+  // Allow bodyless DELETE/POST requests even if client sets Content-Type: application/json
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const trimmed = body.trim();
+    if (!trimmed) return done(null, {});
+    try {
+      done(null, JSON.parse(trimmed));
+    } catch (err) {
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
+
   // Security headers across responses
   app.addHook('onSend', async (_req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
